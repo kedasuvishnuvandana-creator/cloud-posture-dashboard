@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cloud Posture Dashboard (prototype)</title>
+<style>
+:root{--bg:#f5f7fa;--card:#fff;--ink:#17202e;--mute:#5b6778;--line:#dde3ec;--blue:#1d4ed8;--crit:#b91c1c;--high:#c2410c;--med:#a16207;--low:#475569}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#0f1b33;color:#fff;padding:12px 24px;display:flex;gap:24px;align-items:center;flex-wrap:wrap}
+header b{font-size:16px}
+header button{background:none;border:0;color:#b8c4da;font:inherit;cursor:pointer;padding:4px 0;border-bottom:2px solid transparent}
+header button.on{color:#fff;border-color:#60a5fa}
+header span{margin-left:auto;color:#b8c4da;font-size:12px}
+main{padding:20px 24px;max-width:1200px;margin:auto}
+h1{font-size:20px;margin:0 0 4px}
+p.sub{color:var(--mute);margin:0 0 16px}
+.warn{background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:10px 14px;margin-bottom:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.card strong{display:block;font-size:28px}
+.card:hover,tr.row:hover{border-color:var(--blue);background:#eef4ff}
+.tablebox{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:720px}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--mute);font-weight:600}
+tr.row{cursor:pointer}
+tr.child td{background:#fafbfd}
+.sev{font-weight:700}
+.Critical{color:var(--crit)}.High{color:var(--high)}.Medium{color:var(--med)}.Low{color:var(--low)}
+.score{display:inline-block;min-width:34px;text-align:center;border-radius:6px;padding:2px 6px;background:#e2e8f0;font-weight:700}
+.score.first{background:var(--crit);color:#fff}
+.tag{display:inline-block;background:#eef2f7;border-radius:4px;padding:1px 6px;margin:0 4px 2px 0;font-size:12px}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;align-items:center}
+select,input[type=search],.btn{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+.btn{cursor:pointer}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.chip{border:1px solid #bfdbfe;background:#eff6ff;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;font-size:12px}
+.link{background:none;border:0;padding:0;color:var(--blue);cursor:pointer;font:inherit;text-align:left}
+#shade{position:fixed;inset:0;background:rgba(15,27,51,.4);display:none}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,100%);background:#fff;padding:22px;overflow:auto;display:none}
+#drawer h2{margin:6px 0 10px;font-size:18px}
+#drawer h3{font-size:13px;margin:18px 0 6px}
+.open #shade,.open #drawer{display:block}
+@media(max-width:600px){main,header{padding-left:16px;padding-right:16px}header span{margin-left:0}}
+</style>
+</head>
+<body>
+<header>
+  <b>Cloud Posture</b>
+  <button id="navO">Overview</button>
+  <button id="navF">Findings</button>
+  <span>Prototype with made-up data, as of 12 Dec 2026</span>
+</header>
+<main id="app"></main>
+<div id="shade"></div>
+<aside id="drawer" role="dialog" aria-label="Finding detail"></aside>
+
+<script>
+// id, name, cloud, environment, owner, hours since last successful scan
+const ACCOUNTS=[
+ ['a1','payments-prod','AWS','Production','Arjun Rao',2],
+ ['a2','web-prod','AWS','Production','Neha Shah',3],
+ ['a3','data-lake','Azure','Production','Kiran Das',4],
+ ['a4','hr-apps','Azure','Production','Sara Khan',31],
+ ['a5','analytics','GCP','Production','Vikram Iyer',2],
+ ['a6','dev-sandbox','AWS','Non-production','Arjun Rao',5],
+ ['a7','qa-test','GCP','Non-production','Neha Shah',5],
+ ['a8','staging','Azure','Non-production','Kiran Das',4]
+].map(([id,name,cloud,env,owner,scan])=>({id,name,cloud,env,owner,scan}));
+
+// id, title, service, severity, resource prefix, public, sensitive, why, fix, accounts
+const RULES=[
+ ['r1','Storage is open to the public','Storage','Critical','bucket',1,1,'Anyone on the internet may read the files.',['Turn on block public access','Remove public permissions','Check access logs for unknown reads'],['a1','a3','a6']],
+ ['r2','Admin user has no multi-factor authentication','Identity','Critical','admin-user',0,0,'A stolen password is enough to take over the account.',['Enable MFA for the user','Require MFA for all admins','Review recent sign-ins'],['a1','a2','a5','a7']],
+ ['r3','Database accepts connections from the internet','Database','High','db',1,1,'Attackers can try to log in directly to the database.',['Remove the public address','Allow only the application network','Rotate database passwords'],['a2','a3','a8']],
+ ['r4','SSH or RDP port open to everyone','Network','High','firewall-rule',1,0,'Automated attacks constantly scan for open admin ports.',['Restrict the source to the company network','Prefer a managed session service'],['a1','a2','a4','a6','a7']],
+ ['r5','Disk is not encrypted','Compute','Medium','disk',0,1,'A copied disk or snapshot can be read.',['Turn on default encryption','Re-create the disk from an encrypted snapshot'],['a3','a4','a5','a6','a8']],
+ ['r6','Access key older than 90 days','Identity','Medium','access-key',0,0,'Old keys are more likely to have leaked.',['Create a new key','Update applications','Delete the old key'],['a1','a5','a6','a7']],
+ ['r7','Audit logging is turned off','Logging','High','audit-log',0,0,'You cannot investigate who did what.',['Turn on audit logs for all regions','Send logs to a protected store'],['a4','a7','a8']],
+ ['r8','Resource has no owner tag','Compute','Low','vm',0,0,'Nobody knows who should fix problems on it.',['Add an owner tag','Require the tag for new resources'],['a2','a5','a6','a8']]
+].map(([id,title,service,severity,prefix,pub,sens,why,fix,accounts])=>({id,title,service,severity,prefix,pub:!!pub,sens:!!sens,why,fix,accounts}));
+
+const POINTS={Critical:40,High:30,Medium:20,Low:10},FIRST=60;
+const byId=Object.fromEntries(ACCOUNTS.map(a=>[a.id,a]));
+const FINDINGS=RULES.flatMap((r,i)=>r.accounts.map((acc,j)=>{
+  const a=byId[acc],prod=a.env==='Production';
+  const parts=[[r.severity+' severity',POINTS[r.severity]]];
+  if(r.pub)parts.push(['Public on the internet',30]);
+  if(prod)parts.push(['Production account',20]);
+  if(r.sens)parts.push(['Holds sensitive data',10]);
+  return {id:r.id+'-'+acc,rule:r,a,parts,score:parts.reduce((s,p)=>s+p[1],0),
+    resource:r.prefix+'-'+a.name+'-'+(j+1),age:1+(i*5+j*3)%24};
+}));
+
+const OPTS={cloud:['AWS','Azure','GCP'],account:ACCOUNTS.map(a=>a.name),severity:Object.keys(POINTS),
+  service:[...new Set(RULES.map(r=>r.service))],env:['Production','Non-production']};
+const LABEL={cloud:'Cloud',account:'Account',severity:'Severity',service:'Service',env:'Environment'};
+const blank=()=>({view:'overview',cloud:'',account:'',severity:'',service:'',env:'',exposed:'',first:'',q:'',sort:'score',group:'1',id:''});
+let S=blank(),expanded=new Set();
+
+function readHash(){
+  const p=new URLSearchParams(location.hash.slice(1));S=blank();
+  for(const k in S){const v=p.get(k);if(v===null)continue;if(OPTS[k]&&!OPTS[k].includes(v))continue;S[k]=v;}
+}
+function go(patch){
+  Object.assign(S,patch);
+  const p=new URLSearchParams();const d=blank();
+  for(const k in S)if(S[k]!==d[k])p.set(k,S[k]);
+  try{history.replaceState(null,'','#'+p.toString())}catch(e){}
+  render();
+}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const val=(f,k)=>({cloud:f.a.cloud,account:f.a.name,severity:f.rule.severity,service:f.rule.service,env:f.a.env}[k]);
+function filtered(){
+  const q=S.q.toLowerCase();
+  return FINDINGS.filter(f=>Object.keys(OPTS).every(k=>!S[k]||val(f,k)===S[k])
+    &&(!S.exposed||f.rule.pub)&&(!S.first||f.score>=FIRST)
+    &&(!q||(f.rule.title+' '+f.resource+' '+f.a.name).toLowerCase().includes(q)))
+    .sort((x,y)=>S.sort==='severity'?POINTS[y.rule.severity]-POINTS[x.rule.severity]||y.score-x.score:y.score-x.score||y.age-x.age);
+}
+const scoreBadge=n=>`<span class="score ${n>=FIRST?'first':''}">${n}</span>`;
+const tags=f=>[f.rule.pub&&'Public',f.a.env==='Production'&&'Prod',f.rule.sens&&'Sensitive'].filter(Boolean).map(t=>`<span class="tag">${t}</span>`).join('');
+
+function overview(){
+  const stale=ACCOUNTS.filter(a=>a.scan>24);
+  const count=fn=>FINDINGS.filter(fn).length;
+  const cards=[['Fix first',count(f=>f.score>=FIRST),{first:'1'}],
+    ...Object.keys(POINTS).map(s=>[s,count(f=>f.rule.severity===s),{severity:s}])];
+  const rows=ACCOUNTS.map(a=>({a,first:count(f=>f.a===a&&f.score>=FIRST),crit:count(f=>f.a===a&&f.rule.severity==='Critical'),
+    total:count(f=>f.a===a)})).sort((x,y)=>y.first-x.first||y.crit-x.crit);
+  return `<h1>Where should I look first?</h1><p class="sub">${FINDINGS.length} open findings across ${ACCOUNTS.length} accounts. Select a number or an account.</p>
+  ${stale.map(a=>`<div class="warn"><b>${a.name}</b> was last scanned ${a.scan} hours ago. Its numbers may be out of date.</div>`).join('')}
+  <div class="cards">${cards.map(([l,n,p])=>`<button class="card" data-go='${JSON.stringify(p)}'><span class="sev ${l==='Fix first'?'Critical':l}">${l}</span><strong>${n}</strong></button>`).join('')}</div>
+  <div class="tablebox"><table><thead><tr><th>Account</th><th>Cloud</th><th>Fix first</th><th>Critical</th><th>All open</th><th>Owner</th><th>Last scanned</th></tr></thead><tbody>
+  ${rows.map(r=>`<tr class="row" data-go='${JSON.stringify({account:r.a.name})}'><td><button class="link">${r.a.name}</button></td><td>${r.a.cloud}</td><td><b>${r.first}</b></td><td>${r.crit}</td><td>${r.total}</td><td>${r.a.owner}</td><td>${r.a.scan} h ago${r.a.scan>24?' (stale)':''}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+
+const findingRow=(f,child)=>`<tr class="row ${child?'child':''}" data-id="${f.id}"><td>${scoreBadge(f.score)}</td><td class="sev ${f.rule.severity}">${f.rule.severity}</td>
+  <td><button class="link">${f.rule.title}</button></td><td>${f.a.name} (${f.a.cloud})<br><small>${f.resource}</small></td><td>${tags(f)}</td><td>${f.age} d</td></tr>`;
+
+function findings(){
+  const list=filtered();
+  let body='';
+  if(S.group==='1'){
+    const g=new Map();list.forEach(f=>{if(!g.has(f.rule.id))g.set(f.rule.id,[]);g.get(f.rule.id).push(f)});
+    for(const [rid,items] of g){
+      if(items.length===1){body+=findingRow(items[0]);continue}
+      const top=items.reduce((m,f)=>f.score>m.score?f:m),open=expanded.has(rid),n=new Set(items.map(f=>f.a.id)).size;
+      body+=`<tr class="row" data-group="${rid}"><td>${scoreBadge(top.score)}</td><td class="sev ${top.rule.severity}">${top.rule.severity}</td>
+      <td><button class="link" aria-expanded="${open}">${open?'▾':'▸'} ${top.rule.title}</button></td><td>${items.length} resources in ${n} accounts</td><td>${tags(top)}</td><td>${Math.max(...items.map(f=>f.age))} d</td></tr>`;
+      if(open)body+=items.map(f=>findingRow(f,true)).join('');
+    }
+  }else body=list.map(f=>findingRow(f)).join('');
+  const sel=k=>`<select data-f="${k}" aria-label="${LABEL[k]}"><option value="">${LABEL[k]}: all</option>${OPTS[k].map(o=>`<option ${S[k]===o?'selected':''}>${o}</option>`).join('')}</select>`;
+  const chips=[...Object.keys(OPTS).filter(k=>S[k]).map(k=>[k,LABEL[k]+': '+S[k]]),
+    ...(S.exposed?[['exposed','Public only']]:[]),...(S.first?[['first','Fix first only']]:[]),...(S.q?[['q','Search: '+S.q]]:[])];
+  return `<h1>Findings</h1><p class="sub">${list.length} of ${FINDINGS.length} findings. Highest ${S.sort==='score'?'risk score':'severity'} first.</p>
+  <div class="filters"><input type="search" id="q" placeholder="Search issue or resource" value="${esc(S.q)}">${Object.keys(OPTS).map(sel).join('')}
+    <label><input type="checkbox" data-c="exposed" ${S.exposed?'checked':''}> Public only</label>
+    <label><input type="checkbox" data-c="first" ${S.first?'checked':''}> Fix first only</label></div>
+  <div class="filters"><label><input type="checkbox" id="grp" ${S.group==='1'?'checked':''}> Group same issue</label>
+    <select id="sort" aria-label="Sort by"><option value="score">Sort: risk score</option><option value="severity" ${S.sort==='severity'?'selected':''}>Sort: severity</option></select>
+    <button class="btn" id="csv">Export CSV</button>
+    ${chips.map(([k,t])=>`<button class="chip" data-clear="${k}">${esc(t)} ✕</button>`).join('')}
+    ${chips.length?'<button class="link" id="reset">Clear all</button>':''}</div>
+  <div class="tablebox"><table><thead><tr><th>Score</th><th>Severity</th><th>Issue</th><th>Account and resource</th><th>Risk</th><th>Open for</th></tr></thead>
+  <tbody>${body||'<tr><td colspan="6">No findings match these filters. Clear a filter to see more.</td></tr>'}</tbody></table></div>`;
+}
+
+function drawer(){
+  const f=FINDINGS.find(x=>x.id===S.id);
+  document.body.classList.toggle('open',!!f);
+  if(!f)return;
+  document.getElementById('drawer').innerHTML=`<button class="btn" id="close">Close</button>
+  <h2>${f.rule.title}</h2><div><span class="sev ${f.rule.severity}">${f.rule.severity}</span> · ${f.rule.service}</div>
+  <p>${f.a.cloud} / ${f.a.name}<br><b>${f.resource}</b><br>First detected ${f.age} days ago · Last scanned ${f.a.scan} h ago</p>
+  <h3>Why it is ranked here: score ${f.score}${f.score>=FIRST?' (fix first)':''}</h3>
+  <ul>${f.parts.map(p=>`<li>${p[0]}: +${p[1]}</li>`).join('')}</ul>
+  <h3>Why it matters</h3><p>${f.rule.why}</p>
+  <h3>How to fix</h3><ol>${f.rule.fix.map(s=>`<li>${s}</li>`).join('')}</ol>
+  <h3>Account owner</h3><p>${f.a.owner}</p>
+  <button class="btn primary" id="copy">Copy link to share</button>
+  <button class="btn" id="flag">Ranking looks wrong</button><p id="msg" role="status"></p>`;
+}
+
+function render(){
+  document.getElementById('app').innerHTML=S.view==='findings'?findings():overview();
+  document.getElementById('navO').className=S.view==='overview'?'on':'';
+  document.getElementById('navF').className=S.view==='findings'?'on':'';
+  drawer();
+}
+
+function exportCsv(){
+  const head=['score','severity','issue','cloud','account','resource','owner','days_open'];
+  const rows=filtered().map(f=>[f.score,f.rule.severity,f.rule.title,f.a.cloud,f.a.name,f.resource,f.a.owner,f.age]);
+  const csv=[head,...rows].map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='findings.csv';
+  document.body.appendChild(a);a.click();a.remove();
+}
+
+document.addEventListener('click',e=>{
+  const t=e.target,c=s=>t.closest(s);
+  if(t.id==='navO')go({...blank()});
+  else if(t.id==='navF')go({view:'findings',id:''});
+  else if(c('[data-go]'))go({...blank(),view:'findings',...JSON.parse(c('[data-go]').dataset.go)});
+  else if(c('[data-group]')){const k=c('[data-group]').dataset.group;expanded.has(k)?expanded.delete(k):expanded.add(k);render()}
+  else if(c('[data-id]'))go({id:c('[data-id]').dataset.id});
+  else if(c('[data-clear]'))go({[c('[data-clear]').dataset.clear]:''});
+  else if(t.id==='reset')go({...blank(),view:'findings'});
+  else if(t.id==='csv')exportCsv();
+  else if(t.id==='close'||t.id==='shade')go({id:''});
+  else if(t.id==='copy'){
+    const msg=document.getElementById('msg'),fail=()=>msg.textContent='Copy this link: '+location.href;
+    navigator.clipboard?navigator.clipboard.writeText(location.href).then(()=>msg.textContent='Link copied.',fail):fail();
+  }
+  else if(t.id==='flag')document.getElementById('msg').textContent='Thanks. In the real product this would be logged for review.';
+});
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.dataset.f)go({[t.dataset.f]:t.value});
+  else if(t.dataset.c)go({[t.dataset.c]:t.checked?'1':''});
+  else if(t.id==='grp')go({group:t.checked?'1':'0'});
+  else if(t.id==='sort')go({sort:t.value});
+  else if(t.id==='q')go({q:t.value});
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&S.id)go({id:''})});
+window.addEventListener('hashchange',()=>{readHash();render()});
+readHash();render();
+</script>
+</body>
+</html>
